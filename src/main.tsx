@@ -170,7 +170,7 @@ function App() {
   const batchRef = useRef<{ index: number; total: number }>({ index: 0, total: 1 });
   const [lastOutput, setLastOutput] = useState("");
   const [showDownloadSettings, setShowDownloadSettings] = useState(() => localStorage.getItem("show-download-settings") === "true");
-  const [showToolchain, setShowToolchain] = useState(() => localStorage.getItem("show-toolchain") !== "false");
+  const [showToolchain, setShowToolchain] = useState(() => localStorage.getItem("show-toolchain") === "true");
   const [busy, setBusy] = useState(false);
 
   const refresh = async () => {
