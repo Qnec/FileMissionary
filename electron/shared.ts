@@ -24,6 +24,8 @@ export interface ToolCommand {
 export interface ToolProgress {
   percent: number | null;
   message: string;
+  stage?: string;
+  detail?: string;
 }
 
 // The final result returned after a command exits.
