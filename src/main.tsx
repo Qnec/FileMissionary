@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useMemo, useState } from "react";
+import { StrictMode, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { ToolId, ToolProgress, ToolStatus } from "../electron/shared";
 import {
@@ -161,8 +161,13 @@ function App() {
   const [imageQuality, setImageQuality] = useState(() =>
     parseStoredNumber(localStorage.getItem("convert-image-quality"), 85, 1, 100)
   );
-  const [progress, setProgress] = useState<number | null>(null);
-  const [progressMessage, setProgressMessage] = useState("");
+  const [progressState, setProgressState] = useState<{
+    percent: number | null;
+    stage: string;
+    detail: string;
+    message: string;
+  } | null>(null);
+  const batchRef = useRef<{ index: number; total: number }>({ index: 0, total: 1 });
   const [lastOutput, setLastOutput] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -180,8 +185,18 @@ function App() {
   };
   useEffect(() => { void refresh(); }, []);
   useEffect(() => window.missionary.onProgress((update: ToolProgress) => {
-    setProgress(update.percent);
-    setProgressMessage(update.message);
+    const { index, total } = batchRef.current;
+    const scaledPercent = total > 1
+      ? (update.percent !== null ? ((index + update.percent / 100) / total) * 100 : null)
+      : update.percent;
+    const stageBase = update.stage || "Working";
+    const stage = total > 1 ? `File ${index + 1}/${total} · ${stageBase}` : stageBase;
+    setProgressState({
+      percent: scaledPercent,
+      stage,
+      detail: update.detail ?? "",
+      message: update.message
+    });
   }), []);
   useEffect(() => {
     localStorage.setItem("download-format", downloadFormat);
@@ -262,7 +277,9 @@ function App() {
     if (!url.trim()) { setError("Paste a video link first."); return; }
     if (!toolReady("yt-dlp")) { setError("Install yt-dlp to download media."); return; }
     if (downloadFormat === "mp4" && !toolReady("ffmpeg")) { setError("Install FFmpeg to merge MP4 video and audio."); return; }
-    setBusy(true); setError(""); setProgress(0); setMessage("Downloading...");
+    batchRef.current = { index: 0, total: 1 };
+    setBusy(true); setError(""); setMessage("Downloading...");
+    setProgressState({ percent: null, stage: "Starting", detail: "Fetching media metadata...", message: "" });
     try {
       const ffmpeg = tools.find((tool) => tool.id === "ffmpeg");
       const args = buildDownloadArgs({
@@ -280,7 +297,8 @@ function App() {
       const result = await window.missionary.runTool({ tool: "yt-dlp", args, cwd: storage });
       if (result.code !== 0) throw new Error(result.stderr || "yt-dlp failed.");
       if (result.outputPath) setLastOutput(result.outputPath);
-      setProgress(100); setMessage("Download completed.");
+      setProgressState({ percent: 100, stage: "Completed", detail: result.outputPath ? fileName(result.outputPath) : "Download ready", message: "" });
+      setMessage("Download completed.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Download failed."); setMessage("Download failed."); }
     finally { setBusy(false); }
   }
@@ -290,10 +308,18 @@ function App() {
     if (!storage) { setError("Choose an output folder first."); return; }
     const tool: ToolId = conversionKind === "image" ? "imagemagick" : "ffmpeg";
     if (!toolReady(tool)) { setError(`Install ${tool} to convert files.`); return; }
-    setBusy(true); setError(""); setProgress(0); setMessage(`Converting ${inputs.length} file${inputs.length === 1 ? "" : "s"}...`);
+    setBusy(true); setError(""); setMessage(`Converting ${inputs.length} file${inputs.length === 1 ? "" : "s"}...`);
+    setProgressState({ percent: 0, stage: "Starting", detail: fileName(inputs[0]), message: "" });
     try {
       for (let index = 0; index < inputs.length; index += 1) {
         const input = inputs[index];
+        batchRef.current = { index, total: inputs.length };
+        setProgressState({
+          percent: (index / inputs.length) * 100,
+          stage: inputs.length > 1 ? `File ${index + 1}/${inputs.length} · Starting` : "Starting",
+          detail: fileName(input),
+          message: ""
+        });
         const output = joinStoragePath(storage, fileName(replaceExtension(input, conversionFormat)));
         const args = conversionKind === "image"
           ? buildImageConvertArgs(input, output, conversionFormat, imageQuality)
@@ -312,11 +338,17 @@ function App() {
             });
         const result = await window.missionary.runTool({ tool, args, cwd: storage });
         if (result.code !== 0) throw new Error(result.stderr || `${tool} failed for ${fileName(input)}.`);
-        setLastOutput(output); setProgress(((index + 1) / inputs.length) * 100);
+        setLastOutput(output);
+        setProgressState({
+          percent: ((index + 1) / inputs.length) * 100,
+          stage: index + 1 === inputs.length ? "Completed" : `File ${index + 1}/${inputs.length} · Done`,
+          detail: fileName(output),
+          message: ""
+        });
       }
       setMessage("Conversion completed.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Conversion failed."); setMessage("Conversion failed."); }
-    finally { setBusy(false); }
+    finally { batchRef.current = { index: 0, total: 1 }; setBusy(false); }
   }
 
   return (
@@ -527,7 +559,30 @@ function App() {
           <button className="run-button" onClick={() => void convert()} disabled={busy}>Convert {inputs.length || ""} file{inputs.length === 1 ? "" : "s"}</button>
         </section>
       )}
-      {(progress !== null || progressMessage) && <div className="progress-area"><div className="progress-track"><div style={{ width: `${progress ?? 35}%` }} /></div><span>{progress === null ? "Working..." : `${Math.round(progress)}%`}</span><small>{progressMessage.slice(0, 140)}</small></div>}
+      {progressState && (
+        <section className="panel progress-area" aria-live="polite">
+          <div className="progress-header">
+            <span className="progress-stage">{progressState.stage}</span>
+            <span className="progress-percent">
+              {progressState.percent === null ? "Working..." : `${Math.round(progressState.percent)}%`}
+            </span>
+          </div>
+          <div
+            className="progress-track"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progressState.percent === null ? undefined : Math.round(progressState.percent)}
+          >
+            {progressState.percent === null ? (
+              <div className="is-indeterminate" />
+            ) : (
+              <div style={{ width: `${Math.min(100, Math.max(0, progressState.percent))}%` }} />
+            )}
+          </div>
+          <small>{(progressState.detail || progressState.message).slice(0, 140)}</small>
+        </section>
+      )}
       {error && <div className="error" role="alert">{error}</div>}
       {lastOutput && <div className="output-actions"><span>Output ready: {lastOutput}</span><button onClick={() => void window.missionary.openPath(lastOutput)}>Open</button><button className="secondary" onClick={() => void window.missionary.showPath(lastOutput)}>Show in folder</button></div>}
       <section className="tools-section"><div className="section-heading"><div><p className="eyebrow">LOCAL COMPONENTS</p><h2>Toolchain</h2></div><button className="secondary" onClick={() => void refresh()}>Refresh</button></div><div className="tool-grid">{tools.map((tool) => <article className="panel tool" key={tool.id}><div className="tool-title"><div className={`icon ${tool.id}`}>{tool.id === "yt-dlp" ? "↓" : tool.id === "ffmpeg" ? "▶" : "✦"}</div><div><h3>{tool.label}</h3><span>{tool.version}</span></div><b className={tool.installed ? "installed" : "missing"}>{tool.installed ? "READY" : "NOT INSTALLED"}</b></div><p className="license">{tool.license}</p><p className="note">{tool.note}</p><div className="tool-actions"><a href={tool.source} target="_blank" rel="noreferrer">Source ↗</a><button disabled={tool.installed || busy} onClick={() => void install(tool.id)}>{tool.installed ? "Installed" : "Install locally"}</button></div></article>)}</div></section>
