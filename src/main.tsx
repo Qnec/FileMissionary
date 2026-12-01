@@ -169,6 +169,7 @@ function App() {
   } | null>(null);
   const batchRef = useRef<{ index: number; total: number }>({ index: 0, total: 1 });
   const [lastOutput, setLastOutput] = useState("");
+  const [showToolchain, setShowToolchain] = useState(() => localStorage.getItem("show-toolchain") !== "false");
   const [busy, setBusy] = useState(false);
 
   const refresh = async () => {
@@ -216,6 +217,9 @@ function App() {
     localStorage.setItem("convert-audio-bitrate", String(audioBitrate));
     localStorage.setItem("convert-image-quality", String(imageQuality));
   }, [videoCodec, audioCodec, videoRateMode, videoQuality, videoBitrate, audioBitrate, imageQuality]);
+  useEffect(() => {
+    localStorage.setItem("show-toolchain", String(showToolchain));
+  }, [showToolchain]);
 
   const availableVideoCodecs = useMemo(
     () => getAvailableVideoCodecs(conversionFormat, hardwareEncoders, softwareEncoders),
@@ -585,7 +589,55 @@ function App() {
       )}
       {error && <div className="error" role="alert">{error}</div>}
       {lastOutput && <div className="output-actions"><span>Output ready: {lastOutput}</span><button onClick={() => void window.missionary.openPath(lastOutput)}>Open</button><button className="secondary" onClick={() => void window.missionary.showPath(lastOutput)}>Show in folder</button></div>}
-      <section className="tools-section"><div className="section-heading"><div><p className="eyebrow">LOCAL COMPONENTS</p><h2>Toolchain</h2></div><button className="secondary" onClick={() => void refresh()}>Refresh</button></div><div className="tool-grid">{tools.map((tool) => <article className="panel tool" key={tool.id}><div className="tool-title"><div className={`icon ${tool.id}`}>{tool.id === "yt-dlp" ? "↓" : tool.id === "ffmpeg" ? "▶" : "✦"}</div><div><h3>{tool.label}</h3><span>{tool.version}</span></div><b className={tool.installed ? "installed" : "missing"}>{tool.installed ? "READY" : "NOT INSTALLED"}</b></div><p className="license">{tool.license}</p><p className="note">{tool.note}</p><div className="tool-actions"><a href={tool.source} target="_blank" rel="noreferrer">Source ↗</a><button disabled={tool.installed || busy} onClick={() => void install(tool.id)}>{tool.installed ? "Installed" : "Install locally"}</button></div></article>)}</div></section>
+      <section className="tools-section">
+        <div className={`section-heading tools-heading${showToolchain ? "" : " is-collapsed"}`}>
+          <div>
+            <p className="eyebrow">LOCAL COMPONENTS</p>
+            <div className="tools-heading-title">
+              <h2>Toolchain</h2>
+              {tools.length > 0 && (
+                <span className="tools-summary">
+                  {tools.filter((tool) => tool.installed).length}/{tools.length} ready
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="tools-header-actions">
+            {showToolchain && (
+              <button className="secondary" onClick={() => void refresh()}>Refresh</button>
+            )}
+            <button
+              className="secondary"
+              aria-expanded={showToolchain}
+              aria-controls="toolchain-grid"
+              onClick={() => setShowToolchain((prev) => !prev)}
+            >
+              {showToolchain ? "Hide" : "Show"}
+            </button>
+          </div>
+        </div>
+        {showToolchain && (
+          <div id="toolchain-grid" className="tool-grid">
+            {tools.map((tool) => (
+              <article className="panel tool" key={tool.id}>
+                <div className="tool-title">
+                  <div className={`icon ${tool.id}`}>{tool.id === "yt-dlp" ? "↓" : tool.id === "ffmpeg" ? "▶" : "✦"}</div>
+                  <div><h3>{tool.label}</h3><span>{tool.version}</span></div>
+                  <b className={tool.installed ? "installed" : "missing"}>{tool.installed ? "READY" : "NOT INSTALLED"}</b>
+                </div>
+                <p className="license">{tool.license}</p>
+                <p className="note">{tool.note}</p>
+                <div className="tool-actions">
+                  <a href={tool.source} target="_blank" rel="noreferrer">Source ↗</a>
+                  <button disabled={tool.installed || busy} onClick={() => void install(tool.id)}>
+                    {tool.installed ? "Installed" : "Install locally"}
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
       <footer>Third-party binaries are local and separately licensed. Review <b>THIRD-PARTY-NOTICES.txt</b> before distribution.</footer>
     </main>
   );

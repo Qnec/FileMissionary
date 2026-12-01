@@ -433,6 +433,39 @@ button:disabled {
   margin-top: 32px;
 }
 
+.tools-heading {
+  align-items: center;
+  margin-bottom: 18px;
+}
+
+.tools-heading.is-collapsed {
+  margin-bottom: 0;
+}
+
+.tools-heading h2 {
+  margin: 0;
+}
+
+.tools-heading-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tools-summary {
+  border: 1px solid #1d3858;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #4da3ff;
+}
+
+.tools-header-actions {
+  display: flex;
+  gap: 8px;
+}
+
 .tool-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -553,6 +586,10 @@ footer b {
 
   .section-heading {
     display: block;
+  }
+
+  .tools-header-actions {
+    margin-top: 12px;
   }
 
   .hint {
