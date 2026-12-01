@@ -169,6 +169,7 @@ function App() {
   } | null>(null);
   const batchRef = useRef<{ index: number; total: number }>({ index: 0, total: 1 });
   const [lastOutput, setLastOutput] = useState("");
+  const [showDownloadSettings, setShowDownloadSettings] = useState(() => localStorage.getItem("show-download-settings") === "true");
   const [showToolchain, setShowToolchain] = useState(() => localStorage.getItem("show-toolchain") !== "false");
   const [busy, setBusy] = useState(false);
 
@@ -218,6 +219,9 @@ function App() {
     localStorage.setItem("convert-image-quality", String(imageQuality));
   }, [videoCodec, audioCodec, videoRateMode, videoQuality, videoBitrate, audioBitrate, imageQuality]);
   useEffect(() => {
+    localStorage.setItem("show-download-settings", String(showDownloadSettings));
+  }, [showDownloadSettings]);
+  useEffect(() => {
     localStorage.setItem("show-toolchain", String(showToolchain));
   }, [showToolchain]);
 
@@ -244,6 +248,20 @@ function App() {
   const losslessConvertAudio = isLosslessAudioCodec(effectiveAudioCodec);
   const losslessDownloadAudio = isLosslessAudioCodec(downloadAudioFormat);
   const lossyImage = isLossyImageFormat(conversionFormat);
+  const downloadSummary = useMemo(() => {
+    if (downloadFormat === "mp4") {
+      const parts = [
+        "MP4",
+        quality === "best" ? "Best" : `${quality}p`,
+        downloadVideoCodec === "auto" ? "Auto codec" : downloadVideoCodec.toUpperCase()
+      ];
+      if (downloadMaxBitrate < UNLIMITED_DOWNLOAD_BITRATE_KBPS) {
+        parts.push(`≤ ${formatBitrateLabel(downloadMaxBitrate)}`);
+      }
+      return parts.join(" · ");
+    }
+    return `${downloadAudioFormat.toUpperCase()} · ${losslessDownloadAudio ? "Lossless" : `${downloadAudioBitrate} kbps`}`;
+  }, [downloadFormat, quality, downloadVideoCodec, downloadMaxBitrate, downloadAudioFormat, losslessDownloadAudio, downloadAudioBitrate]);
 
   function switchConversionKind(kind: ConversionKind) {
     setConversionKind(kind);
@@ -276,35 +294,19 @@ function App() {
     finally { setBusy(false); }
   }
 
-  async function ensureStorage(): Promise<string | undefined> {
-    if (storage) return storage;
-    setError("");
-    setMessage("Select an output folder...");
-    const selected = await window.missionary.selectStorage();
-    if (!selected) {
-      setError("Choose an output folder to continue.");
-      setMessage("Ready");
-      return undefined;
-    }
-    setStorage(selected);
-    return selected;
-  }
-
   async function download() {
+    if (!storage) { setError("Choose an output folder first."); return; }
     if (!url.trim()) { setError("Paste a video link first."); return; }
     if (!toolReady("yt-dlp")) { setError("Install yt-dlp to download media."); return; }
     if (downloadFormat === "mp4" && !toolReady("ffmpeg")) { setError("Install FFmpeg to merge MP4 video and audio."); return; }
-    setBusy(true);
+    batchRef.current = { index: 0, total: 1 };
+    setBusy(true); setError(""); setMessage("Downloading...");
+    setProgressState({ percent: null, stage: "Starting", detail: "Fetching media metadata...", message: "" });
     try {
-      const targetStorage = await ensureStorage();
-      if (!targetStorage) return;
-      batchRef.current = { index: 0, total: 1 };
-      setError(""); setMessage("Downloading...");
-      setProgressState({ percent: null, stage: "Starting", detail: "Fetching media metadata...", message: "" });
       const ffmpeg = tools.find((tool) => tool.id === "ffmpeg");
       const args = buildDownloadArgs({
         url,
-        storage: targetStorage,
+        storage,
         format: downloadFormat,
         videoResolution: quality,
         videoCodec: downloadVideoCodec,
@@ -314,7 +316,7 @@ function App() {
         audioBitrate: downloadAudioBitrate,
         ffmpegPath: ffmpeg?.installed ? ffmpeg.executablePath : undefined
       });
-      const result = await window.missionary.runTool({ tool: "yt-dlp", args, cwd: targetStorage });
+      const result = await window.missionary.runTool({ tool: "yt-dlp", args, cwd: storage });
       if (result.code !== 0) throw new Error(result.stderr || "yt-dlp failed.");
       if (result.outputPath) setLastOutput(result.outputPath);
       setProgressState({ percent: 100, stage: "Completed", detail: result.outputPath ? fileName(result.outputPath) : "Download ready", message: "" });
@@ -325,14 +327,12 @@ function App() {
 
   async function convert() {
     if (!inputs.length) { setError("Choose at least one input file."); return; }
+    if (!storage) { setError("Choose an output folder first."); return; }
     const tool: ToolId = conversionKind === "image" ? "imagemagick" : "ffmpeg";
     if (!toolReady(tool)) { setError(`Install ${tool} to convert files.`); return; }
-    setBusy(true);
+    setBusy(true); setError(""); setMessage(`Converting ${inputs.length} file${inputs.length === 1 ? "" : "s"}...`);
+    setProgressState({ percent: 0, stage: "Starting", detail: fileName(inputs[0]), message: "" });
     try {
-      const targetStorage = await ensureStorage();
-      if (!targetStorage) return;
-      setError(""); setMessage(`Converting ${inputs.length} file${inputs.length === 1 ? "" : "s"}...`);
-      setProgressState({ percent: 0, stage: "Starting", detail: fileName(inputs[0]), message: "" });
       for (let index = 0; index < inputs.length; index += 1) {
         const input = inputs[index];
         batchRef.current = { index, total: inputs.length };
@@ -342,7 +342,7 @@ function App() {
           detail: fileName(input),
           message: ""
         });
-        const output = joinStoragePath(targetStorage, fileName(replaceExtension(input, conversionFormat)));
+        const output = joinStoragePath(storage, fileName(replaceExtension(input, conversionFormat)));
         const args = conversionKind === "image"
           ? buildImageConvertArgs(input, output, conversionFormat, imageQuality)
           : buildVideoConvertArgs({
@@ -358,7 +358,7 @@ function App() {
               videoBitrate,
               audioBitrate
             });
-        const result = await window.missionary.runTool({ tool, args, cwd: targetStorage });
+        const result = await window.missionary.runTool({ tool, args, cwd: storage });
         if (result.code !== 0) throw new Error(result.stderr || `${tool} failed for ${fileName(input)}.`);
         setLastOutput(output);
         setProgressState({
@@ -389,68 +389,82 @@ function App() {
           <div className="section-heading"><div><p className="eyebrow">QUICK DOWNLOAD</p><h2>Paste a link and go</h2></div><span className="hint">Profile saved automatically</span></div>
           <div className="url-row"><input value={url} onChange={(event) => setUrl(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void inspectUrl(); }} placeholder="Paste a YouTube or supported video link" aria-label="Video URL" /><button className="secondary" onClick={() => void inspectUrl()} disabled={busy}>Preview</button></div>
           {metadata && <div className="media-preview">{metadata.thumbnail && <img src={metadata.thumbnail} alt="" />}{metadata.title && <div><strong>{metadata.title}</strong><span>{durationLabel}</span></div>}</div>}
-          <div className="field-grid">
-            <label>Output format<select value={downloadFormat} onChange={(event) => setDownloadFormat(event.target.value as DownloadFormat)}><option value="mp4">MP4 video</option><option value="mp3">Audio only</option></select></label>
-            {downloadFormat === "mp4" ? (
-              <>
-                <label>Quality<select value={quality} onChange={(event) => setQuality(event.target.value)}><option value="best">Best available</option><option value="2160">Up to 4K</option><option value="1080">Up to 1080p</option><option value="720">Up to 720p</option></select></label>
-                <label>
-                  Video codec
-                  <select value={downloadVideoCodec} onChange={(event) => setDownloadVideoCodec(event.target.value as DownloadVideoCodec)}>
-                    <option value="auto">Auto (H.264 compatible)</option>
-                    <option value="h264">H.264 (AVC)</option>
-                    <option value="h265">H.265 (HEVC)</option>
-                    <option value="vp9">VP9</option>
-                    <option value="av1">AV1</option>
-                  </select>
-                </label>
-                <label>
-                  Audio codec
-                  <select value={downloadAudioCodec} onChange={(event) => setDownloadAudioCodec(event.target.value as DownloadAudioCodec)}>
-                    <option value="auto">Auto (AAC compatible)</option>
-                    <option value="aac">AAC (MP4A)</option>
-                    <option value="opus">Opus</option>
-                  </select>
-                </label>
-                <QualitySlider
-                  label="Max stream bitrate"
-                  valueLabel={downloadMaxBitrate >= UNLIMITED_DOWNLOAD_BITRATE_KBPS ? "Unlimited (best)" : `Up to ${formatBitrateLabel(downloadMaxBitrate)}`}
-                  value={downloadMaxBitrate}
-                  min={500}
-                  max={UNLIMITED_DOWNLOAD_BITRATE_KBPS}
-                  step={500}
-                  minLabel="500 kbps"
-                  maxLabel="Unlimited"
-                  onChange={setDownloadMaxBitrate}
-                />
-              </>
-            ) : (
-              <>
-                <label>
-                  Audio codec
-                  <select value={downloadAudioFormat} onChange={(event) => setDownloadAudioFormat(event.target.value as DownloadAudioFormat)}>
-                    <option value="mp3">MP3</option>
-                    <option value="m4a">AAC (M4A)</option>
-                    <option value="opus">Opus</option>
-                    <option value="flac">FLAC (lossless)</option>
-                    <option value="wav">WAV (uncompressed)</option>
-                  </select>
-                </label>
-                <QualitySlider
-                  label="Audio bitrate"
-                  valueLabel={losslessDownloadAudio ? "Lossless" : `${downloadAudioBitrate} kbps`}
-                  value={downloadAudioBitrate}
-                  min={64}
-                  max={320}
-                  step={32}
-                  minLabel={losslessDownloadAudio ? "Lossless codec" : "64 kbps (smaller)"}
-                  maxLabel={losslessDownloadAudio ? "Full fidelity" : "320 kbps (best)"}
-                  disabled={losslessDownloadAudio}
-                  onChange={setDownloadAudioBitrate}
-                />
-              </>
-            )}
+          <div className="settings-toggle-row">
+            <button
+              type="button"
+              className="secondary"
+              aria-expanded={showDownloadSettings}
+              aria-controls="download-settings"
+              onClick={() => setShowDownloadSettings((prev) => !prev)}
+            >
+              {showDownloadSettings ? "Hide settings" : "Download settings"}
+            </button>
+            <span className="settings-summary">{downloadSummary}</span>
           </div>
+          {showDownloadSettings && (
+            <div id="download-settings" className="field-grid">
+              <label>Output format<select value={downloadFormat} onChange={(event) => setDownloadFormat(event.target.value as DownloadFormat)}><option value="mp4">MP4 video</option><option value="mp3">Audio only</option></select></label>
+              {downloadFormat === "mp4" ? (
+                <>
+                  <label>Quality<select value={quality} onChange={(event) => setQuality(event.target.value)}><option value="best">Best available</option><option value="2160">Up to 4K</option><option value="1080">Up to 1080p</option><option value="720">Up to 720p</option></select></label>
+                  <label>
+                    Video codec
+                    <select value={downloadVideoCodec} onChange={(event) => setDownloadVideoCodec(event.target.value as DownloadVideoCodec)}>
+                      <option value="auto">Auto (H.264 compatible)</option>
+                      <option value="h264">H.264 (AVC)</option>
+                      <option value="h265">H.265 (HEVC)</option>
+                      <option value="vp9">VP9</option>
+                      <option value="av1">AV1</option>
+                    </select>
+                  </label>
+                  <label>
+                    Audio codec
+                    <select value={downloadAudioCodec} onChange={(event) => setDownloadAudioCodec(event.target.value as DownloadAudioCodec)}>
+                      <option value="auto">Auto (AAC compatible)</option>
+                      <option value="aac">AAC (MP4A)</option>
+                      <option value="opus">Opus</option>
+                    </select>
+                  </label>
+                  <QualitySlider
+                    label="Max stream bitrate"
+                    valueLabel={downloadMaxBitrate >= UNLIMITED_DOWNLOAD_BITRATE_KBPS ? "Unlimited (best)" : `Up to ${formatBitrateLabel(downloadMaxBitrate)}`}
+                    value={downloadMaxBitrate}
+                    min={500}
+                    max={UNLIMITED_DOWNLOAD_BITRATE_KBPS}
+                    step={500}
+                    minLabel="500 kbps"
+                    maxLabel="Unlimited"
+                    onChange={setDownloadMaxBitrate}
+                  />
+                </>
+              ) : (
+                <>
+                  <label>
+                    Audio codec
+                    <select value={downloadAudioFormat} onChange={(event) => setDownloadAudioFormat(event.target.value as DownloadAudioFormat)}>
+                      <option value="mp3">MP3</option>
+                      <option value="m4a">AAC (M4A)</option>
+                      <option value="opus">Opus</option>
+                      <option value="flac">FLAC (lossless)</option>
+                      <option value="wav">WAV (uncompressed)</option>
+                    </select>
+                  </label>
+                  <QualitySlider
+                    label="Audio bitrate"
+                    valueLabel={losslessDownloadAudio ? "Lossless" : `${downloadAudioBitrate} kbps`}
+                    value={downloadAudioBitrate}
+                    min={64}
+                    max={320}
+                    step={32}
+                    minLabel={losslessDownloadAudio ? "Lossless codec" : "64 kbps (smaller)"}
+                    maxLabel={losslessDownloadAudio ? "Full fidelity" : "320 kbps (best)"}
+                    disabled={losslessDownloadAudio}
+                    onChange={setDownloadAudioBitrate}
+                  />
+                </>
+              )}
+            </div>
+          )}
           <button className="run-button" onClick={() => void download()} disabled={busy}>Download {downloadFormat === "mp4" ? "MP4" : downloadAudioFormat.toUpperCase()}</button>
         </section>
       ) : (

@@ -143,6 +143,19 @@ h2 {
   margin-top: 14px;
 }
 
+.settings-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+
+.settings-summary {
+  font-size: 11px;
+  color: #8192a9;
+}
+
 label {
   display: grid;
   gap: 7px;
