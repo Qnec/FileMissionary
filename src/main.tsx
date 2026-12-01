@@ -294,19 +294,35 @@ function App() {
     finally { setBusy(false); }
   }
 
+  async function ensureStorage(): Promise<string | undefined> {
+    if (storage) return storage;
+    setError("");
+    setMessage("Select an output folder...");
+    const selected = await window.missionary.selectStorage();
+    if (!selected) {
+      setError("Choose an output folder to continue.");
+      setMessage("Ready");
+      return undefined;
+    }
+    setStorage(selected);
+    return selected;
+  }
+
   async function download() {
-    if (!storage) { setError("Choose an output folder first."); return; }
     if (!url.trim()) { setError("Paste a video link first."); return; }
     if (!toolReady("yt-dlp")) { setError("Install yt-dlp to download media."); return; }
     if (downloadFormat === "mp4" && !toolReady("ffmpeg")) { setError("Install FFmpeg to merge MP4 video and audio."); return; }
-    batchRef.current = { index: 0, total: 1 };
-    setBusy(true); setError(""); setMessage("Downloading...");
-    setProgressState({ percent: null, stage: "Starting", detail: "Fetching media metadata...", message: "" });
+    setBusy(true);
     try {
+      const targetStorage = await ensureStorage();
+      if (!targetStorage) return;
+      batchRef.current = { index: 0, total: 1 };
+      setError(""); setMessage("Downloading...");
+      setProgressState({ percent: null, stage: "Starting", detail: "Fetching media metadata...", message: "" });
       const ffmpeg = tools.find((tool) => tool.id === "ffmpeg");
       const args = buildDownloadArgs({
         url,
-        storage,
+        storage: targetStorage,
         format: downloadFormat,
         videoResolution: quality,
         videoCodec: downloadVideoCodec,
@@ -316,7 +332,7 @@ function App() {
         audioBitrate: downloadAudioBitrate,
         ffmpegPath: ffmpeg?.installed ? ffmpeg.executablePath : undefined
       });
-      const result = await window.missionary.runTool({ tool: "yt-dlp", args, cwd: storage });
+      const result = await window.missionary.runTool({ tool: "yt-dlp", args, cwd: targetStorage });
       if (result.code !== 0) throw new Error(result.stderr || "yt-dlp failed.");
       if (result.outputPath) setLastOutput(result.outputPath);
       setProgressState({ percent: 100, stage: "Completed", detail: result.outputPath ? fileName(result.outputPath) : "Download ready", message: "" });
@@ -327,12 +343,14 @@ function App() {
 
   async function convert() {
     if (!inputs.length) { setError("Choose at least one input file."); return; }
-    if (!storage) { setError("Choose an output folder first."); return; }
     const tool: ToolId = conversionKind === "image" ? "imagemagick" : "ffmpeg";
     if (!toolReady(tool)) { setError(`Install ${tool} to convert files.`); return; }
-    setBusy(true); setError(""); setMessage(`Converting ${inputs.length} file${inputs.length === 1 ? "" : "s"}...`);
-    setProgressState({ percent: 0, stage: "Starting", detail: fileName(inputs[0]), message: "" });
+    setBusy(true);
     try {
+      const targetStorage = await ensureStorage();
+      if (!targetStorage) return;
+      setError(""); setMessage(`Converting ${inputs.length} file${inputs.length === 1 ? "" : "s"}...`);
+      setProgressState({ percent: 0, stage: "Starting", detail: fileName(inputs[0]), message: "" });
       for (let index = 0; index < inputs.length; index += 1) {
         const input = inputs[index];
         batchRef.current = { index, total: inputs.length };
@@ -342,7 +360,7 @@ function App() {
           detail: fileName(input),
           message: ""
         });
-        const output = joinStoragePath(storage, fileName(replaceExtension(input, conversionFormat)));
+        const output = joinStoragePath(targetStorage, fileName(replaceExtension(input, conversionFormat)));
         const args = conversionKind === "image"
           ? buildImageConvertArgs(input, output, conversionFormat, imageQuality)
           : buildVideoConvertArgs({
@@ -358,7 +376,7 @@ function App() {
               videoBitrate,
               audioBitrate
             });
-        const result = await window.missionary.runTool({ tool, args, cwd: storage });
+        const result = await window.missionary.runTool({ tool, args, cwd: targetStorage });
         if (result.code !== 0) throw new Error(result.stderr || `${tool} failed for ${fileName(input)}.`);
         setLastOutput(output);
         setProgressState({
