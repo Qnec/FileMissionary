@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { getToolStatuses, installTool } from "./tool-manager";
+import { createProgressParser } from "./progress-parser";
 import type { ProcessResult, ToolCommand, ToolProgress } from "./shared";
 
 let window: BrowserWindow | undefined;
@@ -98,19 +99,34 @@ ipcMain.handle("tools:run", async (_event, command: ToolCommand) => {
     });
     let stdout = "";
     let stderr = "";
-    const report = (message: string) => {
-      // Some tools include a percentage in their progress output.
-      const match = message.match(/(\d+(?:\.\d+)?)%/);
-      const progress: ToolProgress = { percent: match ? Number(match[1]) : null, message: message.trim() };
-      _event.sender.send("tools:progress", progress);
+    const stdoutParser = createProgressParser(command.tool);
+    const stderrParser = createProgressParser(command.tool);
+    const emit = (updates: ToolProgress[]) => {
+      for (const progress of updates) {
+        _event.sender.send("tools:progress", progress);
+      }
     };
-    child.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
-    child.stderr.on("data", (chunk: Buffer) => { const text = chunk.toString(); stderr += text; report(text); });
+    child.stdout.on("data", (chunk: Buffer) => {
+      const text = chunk.toString();
+      stdout += text;
+      emit(stdoutParser.push(text));
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      const text = chunk.toString();
+      stderr += text;
+      emit(stderrParser.push(text));
+    });
     child.on("error", reject);
     child.on("close", (code) => {
+      emit(stdoutParser.push("\n"));
+      emit(stderrParser.push("\n"));
       // yt-dlp prints the final file path after post-processing is complete.
       const outputPath = command.tool === "yt-dlp"
-        ? stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).pop()
+        ? stdout
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter((line) => line.length > 0 && !line.startsWith("["))
+            .pop()
         : undefined;
       resolve({ code: code ?? -1, stdout, stderr, outputPath });
     });

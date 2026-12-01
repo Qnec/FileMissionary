@@ -37,12 +37,14 @@ describe("conversion argument builders", () => {
     expect(isLossyImageFormat("tiff")).toBe(false);
 
     expect(buildImageConvertArgs("/in/photo.png", "/out/photo.jpg", "jpg", 82)).toEqual([
+      "-monitor",
       "/in/photo.png",
       "-quality",
       "82",
       "/out/photo.jpg"
     ]);
     expect(buildImageConvertArgs("/in/photo.jpg", "/out/photo.png", "png", 50)).toEqual([
+      "-monitor",
       "/in/photo.jpg",
       "/out/photo.png"
     ]);
@@ -158,6 +160,7 @@ describe("conversion argument builders", () => {
       })
     ).toEqual([
       "--no-playlist",
+      "--newline",
       "-f",
       "bestvideo[height<=1080][vcodec^=av01]+bestaudio[acodec^=opus]/bestvideo[height<=1080]+bestaudio/best[height<=1080]/best",
       "--print",
@@ -183,6 +186,7 @@ describe("conversion argument builders", () => {
       })
     ).toEqual([
       "--no-playlist",
+      "--newline",
       "-f",
       "bestaudio/best",
       "--print",
@@ -252,6 +256,7 @@ describe("conversion argument builders", () => {
       })
     ).toEqual([
       "--no-playlist",
+      "--newline",
       "-f",
       "bestvideo[ext=mp4][vcodec^=avc1][height<=1080][tbr<=2500]+bestaudio[ext=m4a][acodec^=mp4a]/bestvideo[ext=mp4][vcodec^=avc1][height<=1080]+bestaudio[ext=m4a][acodec^=mp4a]/best[ext=mp4][vcodec^=avc1][acodec^=mp4a][height<=1080]/best",
       "--print",
@@ -278,7 +283,7 @@ describe("conversion argument builders", () => {
         maxVideoBitrate: UNLIMITED_DOWNLOAD_BITRATE_KBPS,
         audioBitrate: 192,
         ffmpegPath: "/usr/bin/ffmpeg"
-      })[2]
+      })[3]
     ).toBe("bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo+bestaudio/best/best");
   });
 });

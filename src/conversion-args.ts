@@ -81,12 +81,12 @@ export function isLosslessAudioCodec(codec: string): boolean {
   return codec === "flac" || codec === "wav";
 }
 
-/** Builds ImageMagick arguments for image conversion with optional quality. */
+/** Builds ImageMagick arguments for image conversion with progress monitoring and optional quality. */
 export function buildImageConvertArgs(input: string, output: string, format: string, quality: number): string[] {
   if (!isLossyImageFormat(format)) {
-    return [input, output];
+    return ["-monitor", input, output];
   }
-  return [input, "-quality", String(clampSetting(quality, 1, 100)), output];
+  return ["-monitor", input, "-quality", String(clampSetting(quality, 1, 100)), output];
 }
 
 function hasAny(available: string[], candidates: string[]): boolean {
@@ -383,7 +383,7 @@ export function buildDownloadArgs(options: DownloadArgsOptions): string[] {
       : `${uncappedCodec}/${fallback}`;
   }
 
-  const args = ["--no-playlist", "-f", formatSelector, "--print", "after_move:filepath", "-P", options.storage];
+  const args = ["--no-playlist", "--newline", "-f", formatSelector, "--print", "after_move:filepath", "-P", options.storage];
 
   if (options.format === "mp3") {
     if (options.ffmpegPath) {
