@@ -56,14 +56,27 @@ ipcMain.handle("files:select", async () => {
   const result = await dialog.showOpenDialog({ properties: ["openFile", "multiSelections"] });
   return result.canceled ? [] : result.filePaths;
 });
-ipcMain.handle("hardware:encoders", async () => {
+async function detectFfmpegEncoders(candidates: string[]): Promise<string[]> {
   // FFmpeg reports the encoders available on this particular computer.
   const ffmpeg = getToolStatuses().find((tool) => tool.id === "ffmpeg");
   if (!ffmpeg?.installed || !existsSync(ffmpeg.executablePath)) return [];
   const result = await execFileAsync(ffmpeg.executablePath, ["-hide_banner", "-encoders"]);
-  const encoders = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox"];
-  return encoders.filter((encoder) => result.stdout.includes(encoder));
-});
+  return candidates.filter((encoder) => new RegExp(`(?:^|\\s)${encoder}(?:\\s|$)`, "m").test(result.stdout));
+}
+
+ipcMain.handle("hardware:encoders", () =>
+  detectFfmpegEncoders([
+    "h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox",
+    "hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_videotoolbox",
+    "av1_nvenc", "av1_qsv", "av1_amf"
+  ])
+);
+ipcMain.handle("software:encoders", () =>
+  detectFfmpegEncoders([
+    "libx264", "libopenh264", "libx265", "libsvtav1", "libaom-av1",
+    "libvpx-vp9", "libvpx", "mpeg4", "libopus", "libvorbis", "libmp3lame", "flac", "aac"
+  ])
+);
 ipcMain.handle("path:open", async (_event, path: string) => {
   const error = await shell.openPath(path);
   if (error) throw new Error(error);

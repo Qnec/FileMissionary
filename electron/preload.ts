@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("missionary", {
   selectFile: (): Promise<string | undefined> => ipcRenderer.invoke("file:select"),
   selectFiles: (): Promise<string[]> => ipcRenderer.invoke("files:select"),
   getHardwareEncoders: (): Promise<string[]> => ipcRenderer.invoke("hardware:encoders"),
+  getSoftwareEncoders: (): Promise<string[]> => ipcRenderer.invoke("software:encoders"),
   openPath: (path: string): Promise<void> => ipcRenderer.invoke("path:open", path),
   showPath: (path: string): Promise<void> => ipcRenderer.invoke("path:show", path),
   runTool: (command: ToolCommand): Promise<ProcessResult> => ipcRenderer.invoke("tools:run", command),

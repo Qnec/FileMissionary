@@ -9,6 +9,7 @@ declare global {
       selectFile(): Promise<string | undefined>;
       selectFiles(): Promise<string[]>;
       getHardwareEncoders(): Promise<string[]>;
+      getSoftwareEncoders(): Promise<string[]>;
       openPath(path: string): Promise<void>;
       showPath(path: string): Promise<void>;
       runTool(command: ToolCommand): Promise<ProcessResult>;
