@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-electron/
 dist-renderer/
+release/
 *.download
 .env
 .DS_Store
