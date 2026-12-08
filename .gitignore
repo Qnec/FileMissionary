@@ -4,3 +4,4 @@ dist-electron/
 dist-renderer/
 *.download
 .env
+.DS_Store
