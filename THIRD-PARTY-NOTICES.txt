@@ -1,4 +1,12 @@
-Local File Missionary uses the following separately distributed projects:
+FileMissionary v1.0.0 incorporates or interfaces with the following open-source projects:
+
+Electron
+  License: MIT License
+  Source: https://www.electronjs.org/
+
+React & React DOM
+  License: MIT License
+  Source: https://react.dev/
 
 yt-dlp
   License: Unlicense
@@ -13,11 +21,17 @@ ImageMagick
   License: ImageMagick License
   Source: https://imagemagick.org/
 
-This repository does not include third-party binaries. If binaries are added to
-a release, retain the exact license and attribution files that accompany those
-artifacts, provide corresponding source where required, and record versions,
-URLs, checksums, and build configuration. Do not configure FFmpeg with GPL or
-nonfree components unless the application and distribution are intentionally
-licensed accordingly.
+This source repository does not bundle third-party CLI binaries. On Windows,
+FileMissionary can download official yt-dlp, BtbN LGPL FFmpeg, and ImageMagick
+releases into the user's local application data directory over HTTPS while
+recording SHA-256 digests. On macOS, FileMissionary detects Homebrew-managed
+binaries (/opt/homebrew/bin, /usr/local/bin) and can also fetch yt-dlp_macos
+directly.
 
-This project is not affiliated with yt-dlp, FFmpeg, or ImageMagick.
+If third-party CLI binaries are bundled into a packaged release, retain the
+exact license and attribution files accompanying those artifacts, provide
+corresponding source where required, and do not distribute --enable-gpl or
+--enable-nonfree FFmpeg builds unless the distribution is licensed accordingly.
+
+FileMissionary is an independent project and is not affiliated with Electron,
+yt-dlp, FFmpeg, or ImageMagick.

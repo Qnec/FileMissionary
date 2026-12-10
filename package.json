@@ -1,9 +1,9 @@
 {
   "name": "local-file-missionary",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "A local Electron wrapper for yt-dlp, FFmpeg, and ImageMagick.",
-  "author": "Local File Missionary",
+  "description": "FileMissionary v1.0 — A local-first Electron desktop wrapper for yt-dlp, FFmpeg, and ImageMagick.",
+  "author": "Team FileMissionary",
   "main": "dist-electron/main.js",
   "scripts": {
     "build": "npm run build:renderer && npm run build:electron",
@@ -22,7 +22,7 @@
   },
   "build": {
     "appId": "com.filemissionary.app",
-    "productName": "Local File Missionary",
+    "productName": "FileMissionary",
     "directories": {
       "output": "release"
     },
@@ -34,8 +34,15 @@
     "extraResources": [
       "THIRD-PARTY-NOTICES.txt"
     ],
+    "nsis": {
+      "artifactName": "FileMissionary-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "FileMissionary-Portable-${version}.${ext}"
+    },
     "mac": {
       "category": "public.app-category.utilities",
+      "artifactName": "FileMissionary-${version}-${arch}.${ext}",
       "target": [
         "dmg",
         "zip"

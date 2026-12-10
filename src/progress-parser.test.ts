@@ -1,5 +1,22 @@
+/**
+ * @fileoverview Unit test suite for the object-oriented CLI progress parser hierarchy
+ * (`electron/progress-parser.ts`).
+ *
+ * Verifies polymorphic `BaseProgressParser` instantiation, mid-token chunk buffering (`\r` / `\n`),
+ * `yt-dlp` single and playlist progress scaling (`TC2`, `TC13`), FFmpeg duration/time percentage
+ * computation (`TC4`, `TC12`), and ImageMagick `-monitor` load/save normalization (`TC1`, `TC5`, `TC7`).
+ */
+
 import { describe, expect, it } from "vitest";
-import { createProgressParser, formatDuration, parseTimestampSeconds } from "../electron/progress-parser";
+import {
+  BaseProgressParser,
+  createProgressParser,
+  FfmpegProgressParser,
+  formatDuration,
+  ImageMagickProgressParser,
+  parseTimestampSeconds,
+  YtDlpProgressParser
+} from "../electron/progress-parser";
 
 describe("CLI progress parser", () => {
   it("parses timestamps and formats durations", () => {
@@ -7,6 +24,19 @@ describe("CLI progress parser", () => {
     expect(parseTimestampSeconds("invalid")).toBeNull();
     expect(formatDuration(83)).toBe("01:23");
     expect(formatDuration(3723)).toBe("1:02:03");
+  });
+
+  it("instantiates polymorphic BaseProgressParser subclasses per tool", () => {
+    const yt = createProgressParser("yt-dlp");
+    const ff = createProgressParser("ffmpeg");
+    const im = createProgressParser("imagemagick");
+
+    expect(yt).toBeInstanceOf(BaseProgressParser);
+    expect(yt).toBeInstanceOf(YtDlpProgressParser);
+    expect(ff).toBeInstanceOf(BaseProgressParser);
+    expect(ff).toBeInstanceOf(FfmpegProgressParser);
+    expect(im).toBeInstanceOf(BaseProgressParser);
+    expect(im).toBeInstanceOf(ImageMagickProgressParser);
   });
 
   it("parses yt-dlp download progress, speed, ETA, and post-processing lines", () => {
@@ -36,6 +66,28 @@ describe("CLI progress parser", () => {
         stage: "Post-processing",
         detail: "Merging formats into \"clip.mp4\"",
         message: "[Merger] Merging formats into \"clip.mp4\""
+      }
+    ]);
+  });
+
+  it("scales yt-dlp multi-video playlist progress across playlist items", () => {
+    const parser = createProgressParser("yt-dlp");
+
+    expect(parser.push("[download] Downloading item 2 of 4\n")).toEqual([
+      {
+        percent: 25,
+        stage: "Item 2/4 · Preparing",
+        detail: "Downloading item 2 of 4",
+        message: "[download] Downloading item 2 of 4"
+      }
+    ]);
+
+    expect(parser.push("[download]  50.0% of   20.00MiB at    2.00MiB/s ETA 00:05\n")).toEqual([
+      {
+        percent: 37.5,
+        stage: "Item 2/4 · Downloading",
+        detail: "20.00MiB · 2.00MiB/s · ETA 00:05",
+        message: "[download]  50.0% of   20.00MiB at    2.00MiB/s ETA 00:05"
       }
     ]);
   });

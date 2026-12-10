@@ -1,3 +1,14 @@
+/**
+ * @fileoverview Unit test suite for CLI argument builders and codec compatibility matrices
+ * (`src/conversion-args.ts`).
+ *
+ * UAT Traceability:
+ * - Image conversion & lossy quality slider (`TC1`, `TC5`, `TC7`)
+ * - Quick & advanced YouTube/video downloads, bitrate caps, and audio-only extraction (`TC2`, `TC6`, `TC14`)
+ * - Batch playlist downloading via `--yes-playlist` (`TC13`)
+ * - Offline video/audio transcoding, stream copy, hardware encoders, and audio extraction (`TC3`, `TC4`, `TC8`, `TC12`)
+ */
+
 import { describe, expect, it } from "vitest";
 import {
   buildDownloadArgs,
@@ -8,8 +19,11 @@ import {
   getAvailableAudioCodecs,
   getAvailableVideoCodecs,
   getMatchingHardwareEncoders,
+  hasPlaylistParam,
+  isAudioOnlyFormat,
   isLosslessAudioCodec,
   isLossyImageFormat,
+  isPurePlaylistUrl,
   parseStoredNumber,
   parseStoredOption,
   UNLIMITED_DOWNLOAD_BITRATE_KBPS,
@@ -32,6 +46,7 @@ describe("conversion argument builders", () => {
 
   it("applies -quality only to lossy image formats", () => {
     expect(isLossyImageFormat("jpg")).toBe(true);
+    expect(isLossyImageFormat("jpeg")).toBe(true);
     expect(isLossyImageFormat("webp")).toBe(true);
     expect(isLossyImageFormat("png")).toBe(false);
     expect(isLossyImageFormat("tiff")).toBe(false);
@@ -122,9 +137,9 @@ describe("conversion argument builders", () => {
         input: "/in/clip.mp4",
         output: "/out/clip.webm",
         format: "webm",
-        videoCodec: "vp9",
-        audioCodec: "opus",
-        hardwareEncoder: "h264_nvenc",
+        videoCodec: "auto",
+        audioCodec: "auto",
+        hardwareEncoder: "auto",
         softwareEncoders: ["libvpx-vp9", "libopus"],
         videoQuality: 80,
         audioBitrate: 128
@@ -132,9 +147,9 @@ describe("conversion argument builders", () => {
     ).toEqual(["-y", "-i", "/in/clip.mp4", "-c:v", "libvpx-vp9", "-crf", "19", "-b:v", "0", "-c:a", "libopus", "-b:a", "128k", "/out/clip.webm"]);
   });
 
-  it("filters compatible codecs and hardware encoders per container", () => {
+  it("filters available codecs and hardware encoders per container", () => {
     const hw = ["h264_videotoolbox", "hevc_videotoolbox"];
-    const sw = ["libx264", "libx265", "libsvtav1", "libvpx-vp9", "mpeg4", "libopus", "libmp3lame", "flac"];
+    const sw = ["libx264", "libx265", "libsvtav1", "libvpx-vp9", "mpeg4", "libopus", "libmp3lame", "flac", "aac"];
 
     expect(getAvailableVideoCodecs("mp4", hw, sw)).toEqual(["auto", "h264", "h265", "vp9", "av1", "mpeg4", "copy"]);
     expect(getAvailableVideoCodecs("webm", hw, sw)).toEqual(["auto", "vp9", "av1"]);
@@ -285,5 +300,77 @@ describe("conversion argument builders", () => {
         ffmpegPath: "/usr/bin/ffmpeg"
       })[3]
     ).toBe("bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo+bestaudio/best/best");
+  });
+
+  it("supports batch playlist downloads via explicit toggle or dedicated playlist URLs", () => {
+    expect(hasPlaylistParam("https://www.youtube.com/watch?v=abc&list=PL123")).toBe(true);
+    expect(isPurePlaylistUrl("https://www.youtube.com/watch?v=abc&list=PL123")).toBe(false);
+    expect(isPurePlaylistUrl("https://www.youtube.com/playlist?list=PL123")).toBe(true);
+
+    expect(
+      buildDownloadArgs({
+        url: "https://www.youtube.com/playlist?list=PL123",
+        storage: "/downloads",
+        format: "mp4",
+        videoResolution: "1080",
+        audioBitrate: 192,
+        ffmpegPath: "/usr/bin/ffmpeg"
+      })[0]
+    ).toBe("--yes-playlist");
+
+    expect(
+      buildDownloadArgs({
+        url: "https://www.youtube.com/watch?v=abc&list=PL123",
+        storage: "/downloads",
+        format: "mp4",
+        videoResolution: "1080",
+        audioBitrate: 192,
+        ffmpegPath: "/usr/bin/ffmpeg",
+        playlist: true
+      })[0]
+    ).toBe("--yes-playlist");
+  });
+
+  it("builds FFmpeg arguments for local audio file conversions and audio extraction (MP3, M4A, Opus, FLAC, WAV)", () => {
+    expect(isAudioOnlyFormat("mp3")).toBe(true);
+    expect(isAudioOnlyFormat("wav")).toBe(true);
+    expect(isAudioOnlyFormat("mp4")).toBe(false);
+    expect(getAvailableVideoCodecs("flac", [], ["libx264"])).toEqual([]);
+
+    expect(
+      buildVideoConvertArgs({
+        input: "/in/song.wav",
+        output: "/out/song.mp3",
+        format: "mp3",
+        hardwareEncoder: "auto",
+        softwareEncoders: ["libmp3lame"],
+        videoQuality: 100,
+        audioBitrate: 192
+      })
+    ).toEqual(["-y", "-i", "/in/song.wav", "-vn", "-c:a", "libmp3lame", "-b:a", "192k", "/out/song.mp3"]);
+
+    expect(
+      buildVideoConvertArgs({
+        input: "/in/clip.mp4",
+        output: "/out/clip.flac",
+        format: "flac",
+        hardwareEncoder: "auto",
+        softwareEncoders: ["flac"],
+        videoQuality: 100,
+        audioBitrate: 192
+      })
+    ).toEqual(["-y", "-i", "/in/clip.mp4", "-vn", "-c:a", "flac", "/out/clip.flac"]);
+
+    expect(
+      buildVideoConvertArgs({
+        input: "/in/song.mp3",
+        output: "/out/song.wav",
+        format: "wav",
+        hardwareEncoder: "auto",
+        softwareEncoders: [],
+        videoQuality: 100,
+        audioBitrate: 192
+      })
+    ).toEqual(["-y", "-i", "/in/song.mp3", "-vn", "-c:a", "pcm_s16le", "/out/song.wav"]);
   });
 });

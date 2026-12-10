@@ -1,18 +1,29 @@
+/**
+ * @fileoverview Electron main-process entry point.
+ *
+ * Responsibilities:
+ * 1. Manages the native `BrowserWindow` lifecycle across Windows and macOS (`darwin`).
+ * 2. Hosts all privileged OS integrations: native file/folder dialogs, file explorer
+ *    shell integration (`shell.openPath`, `shell.showItemInFolder`), and local binary management.
+ * 3. Dispatches media download and conversion commands polymorphically through
+ *    `CliToolAdapter` subclasses while forwarding live `ToolProgress` updates over IPC.
+ */
+
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
-import { spawn } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { getToolStatuses, installTool } from "./tool-manager";
-import { createProgressParser } from "./progress-parser";
-import type { ProcessResult, ToolCommand, ToolProgress } from "./shared";
+import type { ToolCommand } from "./shared";
+import { cancelAllActiveTools, getFfmpegAdapter, getToolAdapter } from "./tool-adapter";
+import { getToolStatuses, installTool, updateTool } from "./tool-manager";
 
+/** Active primary application window reference. */
 let window: BrowserWindow | undefined;
-const execFileAsync = promisify(execFile);
 
+/**
+ * Instantiates the main application window with a hardened web security profile
+ * (`contextIsolation: true`, `nodeIntegration: false`) and loads either the live
+ * Vite dev server (`VITE_DEV_SERVER_URL`) or the compiled renderer bundle.
+ */
 function createWindow(): void {
-  // The renderer runs with Node.js disabled for better security.
   window = new BrowserWindow({
     width: 1100,
     height: 760,
@@ -24,111 +35,95 @@ function createWindow(): void {
       nodeIntegration: false
     }
   });
+
   const devUrl = process.env.VITE_DEV_SERVER_URL;
-  // During development we load Vite; packaged apps load the built HTML file.
-  if (devUrl) void window.loadURL(devUrl);
-  else void window.loadFile(join(__dirname, "..", "dist-renderer", "index.html"));
+  // In development mode, connect to Vite HMR; in packaged builds, load local dist-renderer HTML.
+  if (devUrl) {
+    void window.loadURL(devUrl);
+  } else {
+    void window.loadFile(join(__dirname, "..", "dist-renderer", "index.html"));
+  }
 }
 
-// Electron must finish starting before creating the first window.
+// Wait for Electron's app runtime initialization before opening BrowserWindows.
 app.whenReady().then(() => {
   createWindow();
+
+  // macOS convention: clicking the Dock icon re-creates a window if all windows were closed.
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
+// Quit the process when all windows close on Windows/Linux; keep menu bar resident on macOS.
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 
+// ---------------------------------------------------------------------------
+// IPC Handlers — Toolchain Discovery & Lifecycle
+// ---------------------------------------------------------------------------
+
 ipcMain.handle("tools:list", () => getToolStatuses());
 ipcMain.handle("tools:install", async (_event, id) => installTool(id));
-// Dialogs are opened in the main process because only it can access native dialogs.
+ipcMain.handle("tools:update", async (_event, id) => updateTool(id));
+
+// ---------------------------------------------------------------------------
+// IPC Handlers — Native OS File & Directory Pickers
+// ---------------------------------------------------------------------------
+
 ipcMain.handle("storage:select", async () => {
   const result = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });
   return result.canceled ? undefined : result.filePaths[0];
 });
+
 ipcMain.handle("file:select", async () => {
   const result = await dialog.showOpenDialog({ properties: ["openFile"] });
   return result.canceled ? undefined : result.filePaths[0];
 });
+
 ipcMain.handle("files:select", async () => {
   const result = await dialog.showOpenDialog({ properties: ["openFile", "multiSelections"] });
   return result.canceled ? [] : result.filePaths;
 });
-async function detectFfmpegEncoders(candidates: string[]): Promise<string[]> {
-  // FFmpeg reports the encoders available on this particular computer.
-  const ffmpeg = getToolStatuses().find((tool) => tool.id === "ffmpeg");
-  if (!ffmpeg?.installed || !existsSync(ffmpeg.executablePath)) return [];
-  const result = await execFileAsync(ffmpeg.executablePath, ["-hide_banner", "-encoders"]);
-  return candidates.filter((encoder) => new RegExp(`(?:^|\\s)${encoder}(?:\\s|$)`, "m").test(result.stdout));
-}
+
+// ---------------------------------------------------------------------------
+// IPC Handlers — FFmpeg Hardware & Software Encoder Capabilities
+// ---------------------------------------------------------------------------
 
 ipcMain.handle("hardware:encoders", () =>
-  detectFfmpegEncoders([
+  getFfmpegAdapter().detectEncoders([
     "h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox",
     "hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_videotoolbox",
     "av1_nvenc", "av1_qsv", "av1_amf"
   ])
 );
+
 ipcMain.handle("software:encoders", () =>
-  detectFfmpegEncoders([
+  getFfmpegAdapter().detectEncoders([
     "libx264", "libopenh264", "libx265", "libsvtav1", "libaom-av1",
     "libvpx-vp9", "libvpx", "mpeg4", "libopus", "libvorbis", "libmp3lame", "flac", "aac"
   ])
 );
+
+// ---------------------------------------------------------------------------
+// IPC Handlers — OS File Explorer Integration & Subprocess Execution
+// ---------------------------------------------------------------------------
+
 ipcMain.handle("path:open", async (_event, path: string) => {
+  // shell.openPath returns an empty string on success or an error description on failure.
   const error = await shell.openPath(path);
   if (error) throw new Error(error);
 });
+
 ipcMain.handle("path:show", (_event, path: string) => shell.showItemInFolder(path));
-ipcMain.handle("tools:run", async (_event, command: ToolCommand) => {
-  // Commands are started by the main process instead of directly by the renderer.
-  const status = getToolStatuses().find((tool) => tool.id === command.tool);
-  if (!status || !status.installed || !existsSync(status.executablePath)) {
-    throw new Error(`${command.tool} is not installed.`);
-  }
-  if (command.cwd && (!existsSync(command.cwd) || !statSync(command.cwd).isDirectory())) {
-    throw new Error("The selected output directory is not valid.");
-  }
-  return new Promise<ProcessResult>((resolve, reject) => {
-    const child = spawn(status.executablePath, command.args, {
-      cwd: command.cwd,
-      windowsHide: true
-    });
-    let stdout = "";
-    let stderr = "";
-    const stdoutParser = createProgressParser(command.tool);
-    const stderrParser = createProgressParser(command.tool);
-    const emit = (updates: ToolProgress[]) => {
-      for (const progress of updates) {
-        _event.sender.send("tools:progress", progress);
-      }
-    };
-    child.stdout.on("data", (chunk: Buffer) => {
-      const text = chunk.toString();
-      stdout += text;
-      emit(stdoutParser.push(text));
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      const text = chunk.toString();
-      stderr += text;
-      emit(stderrParser.push(text));
-    });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      emit(stdoutParser.push("\n"));
-      emit(stderrParser.push("\n"));
-      // yt-dlp prints the final file path after post-processing is complete.
-      const outputPath = command.tool === "yt-dlp"
-        ? stdout
-            .split(/\r?\n/)
-            .map((line) => line.trim())
-            .filter((line) => line.length > 0 && !line.startsWith("["))
-            .pop()
-        : undefined;
-      resolve({ code: code ?? -1, stdout, stderr, outputPath });
-    });
+
+ipcMain.handle("tools:run", async (event, command: ToolCommand) => {
+  // Polymorphically resolve the concrete CliToolAdapter subclass for the requested tool.
+  const adapter = getToolAdapter(command.tool);
+  return adapter.execute(command.args, command.cwd, (progress) => {
+    event.sender.send("tools:progress", progress);
   });
 });
+
+ipcMain.handle("tools:cancel", () => cancelAllActiveTools());
